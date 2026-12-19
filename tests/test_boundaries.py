@@ -3,7 +3,14 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from audiosig import AudioShapeError, AudioSignalError, InvalidParameterError, find_smooth_cut_point
+from audiosig import (
+    AudioShapeError,
+    AudioSignalError,
+    InvalidParameterError,
+    analyze_terminal_padding,
+    find_smooth_cut_point,
+)
+from audiosig._validation import _ARRAY_CHUNK_SIZE, _iter_array_chunks
 
 
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])
@@ -173,3 +180,135 @@ def test_invalid_inputs_raise_typed_exceptions(
 def test_empty_audio_rejects_non_empty_range() -> None:
     with pytest.raises(InvalidParameterError):
         find_smooth_cut_point(np.empty(0, dtype=np.float32), start=0, end=1)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_terminal_padding_finds_maximal_exact_zero_suffix(dtype: type[np.floating]) -> None:
+    audio = np.array([0.5, -0.0, 0.0, 0.0], dtype=dtype)
+
+    analysis = analyze_terminal_padding(audio)
+
+    assert analysis.sample_count == 4
+    assert analysis.suffix_start_sample == 1
+    assert analysis.suffix_samples == 3
+    assert not analysis.all_zero
+    assert not analysis.is_empty
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_terminal_padding_keeps_subnormal_values_as_signal(dtype: type[np.floating]) -> None:
+    zero = np.array(0.0, dtype=dtype)
+    one = np.array(1.0, dtype=dtype)
+    subnormal = np.nextafter(zero, one)
+    audio = np.array([0.5, subnormal, 0.0, -0.0], dtype=dtype)
+
+    analysis = analyze_terminal_padding(audio)
+
+    assert analysis.suffix_start_sample == 2
+    assert analysis.suffix_samples == 2
+
+
+def test_terminal_padding_distinguishes_all_zero_and_empty_inputs() -> None:
+    all_zero = analyze_terminal_padding(np.zeros(5, dtype=np.float64))
+    empty = analyze_terminal_padding(np.empty(0, dtype=np.float64))
+    empty_lanes = analyze_terminal_padding(np.empty((0, 5), dtype=np.float64))
+
+    assert all_zero.all_zero and not all_zero.is_empty
+    assert all_zero.suffix_start_sample == 0
+    assert all_zero.suffix_samples == 5
+    assert not empty.all_zero and empty.is_empty
+    assert empty.suffix_start_sample == 0 and empty.suffix_samples == 0
+    assert not empty_lanes.all_zero and empty_lanes.is_empty
+    assert empty_lanes.suffix_start_sample == 5 and empty_lanes.suffix_samples == 0
+
+
+def test_terminal_padding_requires_zero_samples_in_every_lane() -> None:
+    audio = np.array([[1.0, 0.0, 0.0, 0.0], [0.0, 2.0, 0.0, 0.0]])
+
+    analysis = analyze_terminal_padding(audio)
+
+    assert analysis.suffix_start_sample == 2
+    assert analysis.suffix_samples == 2
+
+
+def test_terminal_padding_supports_nonfinal_sample_axes() -> None:
+    samples_first = np.array([[1.0, 0.0], [2.0, 0.0], [0.0, 0.0], [0.0, 0.0]])
+
+    analysis = analyze_terminal_padding(samples_first, axis=0)
+
+    assert analysis.sample_count == 4
+    assert analysis.suffix_start_sample == 2
+    assert analysis.suffix_samples == 2
+
+
+@pytest.mark.parametrize("axis", [-4, 3])
+def test_terminal_padding_rejects_invalid_axes(axis: int) -> None:
+    with pytest.raises(AudioShapeError):
+        analyze_terminal_padding(np.zeros((2, 3, 4), dtype=np.float32), axis=axis)
+
+
+@pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])
+def test_terminal_padding_rejects_nonfinite_values(value: float) -> None:
+    audio = np.array([0.0, value], dtype=np.float64)
+
+    with pytest.raises(AudioShapeError, match="finite"):
+        analyze_terminal_padding(audio)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("axis", [0, 1, 2])
+def test_terminal_padding_randomized_noncontiguous_arrays(
+    dtype: type[np.floating], axis: int
+) -> None:
+    rng = np.random.default_rng(20261219)
+    choices = np.array([0.0, 0.0, -1.0, 1.0, 1.0e-20], dtype=dtype)
+    audio = rng.choice(choices, size=(8, 7, 9))[::2, ::2, ::2].transpose(2, 0, 1)
+    moved = np.moveaxis(audio, axis, -1)
+    active_samples = np.any(moved != 0, axis=tuple(range(moved.ndim - 1)))
+    nonzero_samples = np.flatnonzero(active_samples)
+    expected_start = int(nonzero_samples[-1] + 1) if nonzero_samples.size else 0
+
+    analysis = analyze_terminal_padding(audio, axis=axis)
+
+    assert analysis.suffix_start_sample == expected_start
+    assert analysis.suffix_samples == audio.shape[axis] - expected_start
+    assert analysis.all_zero is (nonzero_samples.size == 0)
+    assert not analysis.is_empty
+
+
+def test_terminal_padding_does_not_classify_quiet_nonzero_tail_as_padding() -> None:
+    audio = np.array([1.0, 1.0e-30, 1.0e-30, 0.0], dtype=np.float64)
+
+    analysis = analyze_terminal_padding(audio)
+
+    assert analysis.suffix_start_sample == 3
+    assert analysis.suffix_samples == 1
+
+
+def test_audio_chunks_are_bounded_for_noncontiguous_arrays() -> None:
+    source = np.arange(_ARRAY_CHUNK_SIZE * 3, dtype=np.float64).reshape(3, -1)[:, ::2]
+
+    largest_chunk = max(chunk.size for chunk in _iter_array_chunks(source))
+
+    assert largest_chunk <= _ARRAY_CHUNK_SIZE
+
+
+
+def test_terminal_padding_result_is_immutable() -> None:
+    analysis = analyze_terminal_padding(np.zeros(3, dtype=np.float64))
+
+    attribute = "suffix_start_sample"
+    with pytest.raises(AttributeError):
+        setattr(analysis, attribute, 1)
+
+
+def test_terminal_padding_preserves_input_validation_contract() -> None:
+    invalid_inputs = [
+        [0.0, 1.0],
+        np.ones(2, dtype=np.int16),
+        np.array(1.0, dtype=np.float64),
+    ]
+
+    for audio in invalid_inputs:
+        with pytest.raises(AudioShapeError):
+            analyze_terminal_padding(audio)  # type: ignore[arg-type]

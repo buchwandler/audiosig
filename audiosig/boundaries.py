@@ -7,7 +7,13 @@ from typing import Protocol
 
 import numpy as np
 
-from ._validation import validate_audio, validate_finite, validate_integer, validate_positive
+from ._validation import (
+    _iter_array_chunks,
+    validate_audio,
+    validate_finite,
+    validate_integer,
+    validate_positive,
+)
 from .exceptions import InvalidParameterError
 
 _LOCAL_RMS_WEIGHT = 0.50
@@ -33,6 +39,22 @@ class TerminalSilenceAnalysis:
     silence_threshold_peak: float = 0.0
     separation_db: float = 0.0
 
+
+
+@dataclass(frozen=True, slots=True)
+class TerminalPaddingAnalysis:
+    """Exact-zero suffix diagnostics across all lanes of an audio array.
+
+    ``suffix_start_sample`` is the first sample in the maximal suffix whose
+    values are exactly zero in every lane. ``all_zero`` is false for empty
+    inputs, which are separately reported by ``is_empty``.
+    """
+
+    sample_count: int
+    suffix_start_sample: int
+    suffix_samples: int
+    all_zero: bool
+    is_empty: bool
 
 def _normalize_cost(values: np.ndarray) -> np.ndarray:
     """Normalize candidate costs to ``[0, 1]`` without dividing by zero."""
@@ -606,6 +628,45 @@ def _terminal_frame_features(
         rms[index] = float(np.max(np.sqrt(np.mean(np.square(frame), axis=-1))))
         peaks[index] = float(np.max(np.abs(frame)))
     return rms, peaks, starts, ends
+
+
+def analyze_terminal_padding(
+    audio: np.ndarray,
+    *,
+    axis: int = -1,
+) -> TerminalPaddingAnalysis:
+    """Analyze the maximal suffix that is exactly zero across every lane.
+
+    Unlike acoustic silence analysis, this function treats every nonzero value,
+    including subnormals, as signal. It makes no claim that an exact-zero suffix
+    is unintended padding. Empty inputs have no suffix and are not all-zero.
+    """
+    source, normalized_axis = validate_audio(audio, axis=axis, allow_empty=True)
+    sample_count = int(source.shape[normalized_axis])
+    if source.size == 0:
+        return TerminalPaddingAnalysis(sample_count, sample_count, 0, False, True)
+
+    moved = np.moveaxis(source, normalized_axis, -1)
+    last_nonzero_sample = -1
+    offset = 0
+    for chunk in _iter_array_chunks(moved):
+        nonzero_indices = np.flatnonzero(chunk)
+        if nonzero_indices.size:
+            sample_indices = (offset + nonzero_indices) % sample_count
+            last_nonzero_sample = max(
+                last_nonzero_sample, int(np.max(sample_indices))
+            )
+        offset += chunk.size
+
+    all_zero = last_nonzero_sample < 0
+    suffix_start = 0 if all_zero else last_nonzero_sample + 1
+    return TerminalPaddingAnalysis(
+        sample_count,
+        suffix_start,
+        sample_count - suffix_start,
+        all_zero,
+        False,
+    )
 
 
 def analyze_terminal_silence(

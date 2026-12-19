@@ -338,6 +338,26 @@ Find an initial speech/activity seed using `required_frames` above the enter thr
 
 Use `speech_end()` to locate the final qualifying activity boundary, then retain `trail_seconds` of audio after it. `min_activity_seconds` rejects transient activity islands; `min_silence_seconds` is the minimum terminal gap required to confirm an endpoint; `trail_seconds` controls the output material retained after that endpoint. A long internal pause is ignored when qualifying activity resumes. If no initial speech is confirmed, the full input is returned. Outputs preserve dtype and sample-axis placement and are independent, C-contiguous prefixes of the source.
 
+#### `TerminalPaddingAnalysis`
+
+Frozen, slotted diagnostics for exact-zero terminal analysis. `sample_count` is the
+length of the sample axis; `suffix_start_sample` and `suffix_samples` identify the
+maximal common suffix that is zero across every lane. `all_zero` is true only for
+a non-empty array whose values are all zero. `is_empty` distinguishes arrays with
+no elements, including arrays with an empty lane dimension.
+
+#### `analyze_terminal_padding(audio, *, axis=-1)`
+
+Return a `TerminalPaddingAnalysis` for the maximal suffix whose samples compare
+equal to zero in every lane. Negative zero counts as zero. Every nonzero value,
+including subnormals and quiet nonzero tails, ends the suffix. The function accepts
+finite float32/float64 arrays, supports arbitrary sample axes and noncontiguous
+inputs, and does not modify the source. It is an exact-value analysis, not a
+silence or speech detector, and does not establish that zeros are unintended
+padding. For destructive trimming decisions that need acoustic evidence, use the
+separate conservative `analyze_terminal_silence()` policy rather than treating
+this result as confirmation.
+
 #### `TerminalSilenceAnalysis`
 
 Frozen, slotted diagnostics returned by the conservative terminal-padding APIs. `sample_count` is the source length; `confirmed` states whether a safe terminal floor was identified; `silence_start_sample` is that candidate boundary or `None`; `trim_end_sample` and `removable_samples` describe the recommended output boundary and removed count. The result also reports the activity-reference RMS, terminal-floor RMS, quiet RMS threshold, corresponding peak statistics, and `separation_db`. Analysis returns the boundary before a retained hangover; the result returned by `trim_terminal_silence()` reflects the actual output boundary after its hangover is applied.

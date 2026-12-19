@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from typing import Literal
 
 import numpy as np
 
@@ -10,6 +11,27 @@ from .exceptions import AudioShapeError, InvalidParameterError
 
 FLOAT_DTYPES = (np.dtype(np.float32), np.dtype(np.float64))
 
+
+
+_ARRAY_CHUNK_SIZE = 65_536
+
+
+def _iter_array_chunks(array: np.ndarray) -> Iterator[np.ndarray]:
+    """Iterate over bounded chunks in logical C order."""
+    flags: tuple[
+        Literal["external_loop"],
+        Literal["buffered"],
+        Literal["zerosize_ok"],
+    ] = ("external_loop", "buffered", "zerosize_ok")
+    op_flags: tuple[Literal["readonly"]] = ("readonly",)
+    iterator = np.nditer(
+        array,
+        flags=flags,
+        op_flags=op_flags,
+        order="C",
+        buffersize=_ARRAY_CHUNK_SIZE,
+    )
+    yield from iterator
 
 def validate_audio(
     audio: np.ndarray,
@@ -27,7 +49,7 @@ def validate_audio(
     normalized_axis = validate_axis(axis, audio.ndim)
     if audio.shape[normalized_axis] == 0 and not allow_empty:
         raise AudioShapeError("the sample axis cannot be empty")
-    if not np.all(np.isfinite(audio)):
+    if any(not np.isfinite(chunk).all() for chunk in _iter_array_chunks(audio)):
         raise AudioShapeError("audio must contain only finite values")
     return audio, normalized_axis
 

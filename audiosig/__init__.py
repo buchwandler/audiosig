@@ -24,7 +24,9 @@ from .amplitude import (
 from .basic import downmix_to_mono, generate_silence
 from .boundaries import (
     PauseCropConfig,
+    TerminalPaddingAnalysis,
     TerminalSilenceAnalysis,
+    analyze_terminal_padding,
     analyze_terminal_silence,
     crop_on_pause,
     energy_fraction,
@@ -112,6 +114,7 @@ __all__ = [
     "SpeechEffectsEnvelopeMethod",
     "SpeechEffectsMethod",
     "SpeechLevel",
+    "TerminalPaddingAnalysis",
     "TerminalSilenceAnalysis",
     "TimeStretchMethod",
     "__version__",
@@ -119,6 +122,7 @@ __all__ = [
     "activity_to_intervals",
     "amplitude_to_db",
     "analyze_loudness",
+    "analyze_terminal_padding",
     "analyze_terminal_silence",
     "apply_gain_db",
     "apply_speech_effects",
