@@ -40,7 +40,6 @@ class TerminalSilenceAnalysis:
     separation_db: float = 0.0
 
 
-
 @dataclass(frozen=True, slots=True)
 class TerminalPaddingAnalysis:
     """Exact-zero suffix diagnostics across all lanes of an audio array.
@@ -55,6 +54,7 @@ class TerminalPaddingAnalysis:
     suffix_samples: int
     all_zero: bool
     is_empty: bool
+
 
 def _normalize_cost(values: np.ndarray) -> np.ndarray:
     """Normalize candidate costs to ``[0, 1]`` without dividing by zero."""
@@ -653,9 +653,7 @@ def analyze_terminal_padding(
         nonzero_indices = np.flatnonzero(chunk)
         if nonzero_indices.size:
             sample_indices = (offset + nonzero_indices) % sample_count
-            last_nonzero_sample = max(
-                last_nonzero_sample, int(np.max(sample_indices))
-            )
+            last_nonzero_sample = max(last_nonzero_sample, int(np.max(sample_indices)))
         offset += chunk.size
 
     all_zero = last_nonzero_sample < 0

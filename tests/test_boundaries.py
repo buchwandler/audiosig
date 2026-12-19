@@ -293,7 +293,6 @@ def test_audio_chunks_are_bounded_for_noncontiguous_arrays() -> None:
     assert largest_chunk <= _ARRAY_CHUNK_SIZE
 
 
-
 def test_terminal_padding_result_is_immutable() -> None:
     analysis = analyze_terminal_padding(np.zeros(3, dtype=np.float64))
 

@@ -12,7 +12,6 @@ from .exceptions import AudioShapeError, InvalidParameterError
 FLOAT_DTYPES = (np.dtype(np.float32), np.dtype(np.float64))
 
 
-
 _ARRAY_CHUNK_SIZE = 65_536
 
 
@@ -32,6 +31,7 @@ def _iter_array_chunks(array: np.ndarray) -> Iterator[np.ndarray]:
         buffersize=_ARRAY_CHUNK_SIZE,
     )
     yield from iterator
+
 
 def validate_audio(
     audio: np.ndarray,

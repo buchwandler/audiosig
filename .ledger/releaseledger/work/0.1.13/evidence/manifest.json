@@ -1,0 +1,35 @@
+{
+  "candidate_count": 1,
+  "candidates": [
+    {
+      "additions": 289,
+      "deletions": 4,
+      "patch_file": "1be590d0a6bf655503725e15113cb93a1e438989.patch",
+      "patch_sha256": "65bbab01064f6f538fd9037d7b282f2bdcb99d10096d4885ee515542abc768bd",
+      "paths": [
+        ".ledger/conceptledger/.ledger-project.toml",
+        ".ledger/conceptledger/config.toml",
+        ".ledger/ledger.toml",
+        ".ledger/planledger/.ledger-project.toml",
+        ".ledger/planledger/config.toml",
+        "audiosig/__init__.py",
+        "audiosig/_validation.py",
+        "audiosig/boundaries.py",
+        "docs/api-reference.md",
+        "tests/test_boundaries.py"
+      ],
+      "sha": "1be590d0a6bf655503725e15113cb93a1e438989",
+      "short_sha": "1be590d",
+      "source_ref": "git:1be590d0a6bf655503725e15113cb93a1e438989"
+    }
+  ],
+  "git_base_ref": "c7332791b0b53d1021729fbcc6e4dba9c09f69a4",
+  "git_base_sha": "c7332791b0b53d1021729fbcc6e4dba9c09f69a4",
+  "git_head_ref": "1be590d0a6bf655503725e15113cb93a1e438989",
+  "git_head_sha": "1be590d0a6bf655503725e15113cb93a1e438989",
+  "git_object_format": "sha1",
+  "include_merges": "nontrivial",
+  "object_type": "git_evidence_manifest",
+  "release_version": "0.1.13",
+  "schema_version": 1
+}

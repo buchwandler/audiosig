@@ -1,0 +1,439 @@
+ .ledger/conceptledger/.ledger-project.toml |   6 ++
+ .ledger/conceptledger/config.toml          |   2 +
+ .ledger/ledger.toml                        |  11 +++
+ .ledger/planledger/.ledger-project.toml    |   6 ++
+ .ledger/planledger/config.toml             |  14 +++
+ audiosig/__init__.py                       |   4 +
+ audiosig/_validation.py                    |  26 +++++-
+ audiosig/boundaries.py                     |  63 ++++++++++++-
+ docs/api-reference.md                      |  20 ++++
+ tests/test_boundaries.py                   | 141 ++++++++++++++++++++++++++++-
+ 10 files changed, 289 insertions(+), 4 deletions(-)
+
+diff --git a/.ledger/conceptledger/.ledger-project.toml b/.ledger/conceptledger/.ledger-project.toml
+new file mode 100644
+index 0000000..5a1da35
+--- /dev/null
++++ b/.ledger/conceptledger/.ledger-project.toml
+@@ -0,0 +1,6 @@
++schema_version = 1
++layout_version = 3
++project_uuid = "685a04ef-b8a0-4b14-a53c-b405c10547a2"
++tool = "conceptledger"
++mount = "config"
++storage = "project"
+diff --git a/.ledger/conceptledger/config.toml b/.ledger/conceptledger/config.toml
+new file mode 100644
+index 0000000..2aca35d
+--- /dev/null
++++ b/.ledger/conceptledger/config.toml
+@@ -0,0 +1,2 @@
++schema_version = 1
++concept_schema_version = 1
+diff --git a/.ledger/ledger.toml b/.ledger/ledger.toml
+index 432170f..5579f3d 100644
+--- a/.ledger/ledger.toml
++++ b/.ledger/ledger.toml
+@@ -22,3 +22,14 @@ storage = "project"
+
+ [ledgers.releaseledger.mounts.indexes]
+ storage = "cache"
++
++[ledgers.conceptledger.mounts.data]
++storage = "external"
++root = "../ledger"
++
++[ledgers.conceptledger.mounts.work]
++storage = "cache"
++
++[ledgers.planledger.mounts.data]
++storage = "external"
++root = "../ledger"
+diff --git a/.ledger/planledger/.ledger-project.toml b/.ledger/planledger/.ledger-project.toml
+new file mode 100644
+index 0000000..c156220
+--- /dev/null
++++ b/.ledger/planledger/.ledger-project.toml
+@@ -0,0 +1,6 @@
++schema_version = 1
++layout_version = 3
++project_uuid = "685a04ef-b8a0-4b14-a53c-b405c10547a2"
++tool = "planledger"
++mount = "config"
++storage = "project"
+diff --git a/.ledger/planledger/config.toml b/.ledger/planledger/config.toml
+new file mode 100644
+index 0000000..182bd9e
+--- /dev/null
++++ b/.ledger/planledger/config.toml
+@@ -0,0 +1,14 @@
++config_version = 1
++
++[ledger]
++code = "pl"
++name = "planledger"
++
++[prompt_profiles.planning_workshop]
++enabled = true
++activation = "always"
++question_policy = "ask_one_at_a_time"
++codebase_first = true
++include_recommended_answer = true
++max_required_questions = 10
++required_question_topics = ["scope", "tests", "rollback", "risks"]
+diff --git a/audiosig/__init__.py b/audiosig/__init__.py
+index b512357..7a666e4 100644
+--- a/audiosig/__init__.py
++++ b/audiosig/__init__.py
+@@ -24,7 +24,9 @@ from .amplitude import (
+ from .basic import downmix_to_mono, generate_silence
+ from .boundaries import (
+     PauseCropConfig,
++    TerminalPaddingAnalysis,
+     TerminalSilenceAnalysis,
++    analyze_terminal_padding,
+     analyze_terminal_silence,
+     crop_on_pause,
+     energy_fraction,
+@@ -112,6 +114,7 @@ __all__ = [
+     "SpeechEffectsEnvelopeMethod",
+     "SpeechEffectsMethod",
+     "SpeechLevel",
++    "TerminalPaddingAnalysis",
+     "TerminalSilenceAnalysis",
+     "TimeStretchMethod",
+     "__version__",
+@@ -119,6 +122,7 @@ __all__ = [
+     "activity_to_intervals",
+     "amplitude_to_db",
+     "analyze_loudness",
++    "analyze_terminal_padding",
+     "analyze_terminal_silence",
+     "apply_gain_db",
+     "apply_speech_effects",
+diff --git a/audiosig/_validation.py b/audiosig/_validation.py
+index 29b24d9..f9726c3 100644
+--- a/audiosig/_validation.py
++++ b/audiosig/_validation.py
+@@ -2,7 +2,8 @@
+
+ from __future__ import annotations
+
+-from collections.abc import Iterable
++from collections.abc import Iterable, Iterator
++from typing import Literal
+
+ import numpy as np
+
+@@ -11,6 +12,27 @@ from .exceptions import AudioShapeError, InvalidParameterError
+ FLOAT_DTYPES = (np.dtype(np.float32), np.dtype(np.float64))
+
+
++
++_ARRAY_CHUNK_SIZE = 65_536
++
++
++def _iter_array_chunks(array: np.ndarray) -> Iterator[np.ndarray]:
++    """Iterate over bounded chunks in logical C order."""
++    flags: tuple[
++        Literal["external_loop"],
++        Literal["buffered"],
++        Literal["zerosize_ok"],
++    ] = ("external_loop", "buffered", "zerosize_ok")
++    op_flags: tuple[Literal["readonly"]] = ("readonly",)
++    iterator = np.nditer(
++        array,
++        flags=flags,
++        op_flags=op_flags,
++        order="C",
++        buffersize=_ARRAY_CHUNK_SIZE,
++    )
++    yield from iterator
++
+ def validate_audio(
+     audio: np.ndarray,
+     *,
+@@ -27,7 +49,7 @@ def validate_audio(
+     normalized_axis = validate_axis(axis, audio.ndim)
+     if audio.shape[normalized_axis] == 0 and not allow_empty:
+         raise AudioShapeError("the sample axis cannot be empty")
+-    if not np.all(np.isfinite(audio)):
++    if any(not np.isfinite(chunk).all() for chunk in _iter_array_chunks(audio)):
+         raise AudioShapeError("audio must contain only finite values")
+     return audio, normalized_axis
+
+diff --git a/audiosig/boundaries.py b/audiosig/boundaries.py
+index 30c848b..51d4931 100644
+--- a/audiosig/boundaries.py
++++ b/audiosig/boundaries.py
+@@ -7,7 +7,13 @@ from typing import Protocol
+
+ import numpy as np
+
+-from ._validation import validate_audio, validate_finite, validate_integer, validate_positive
++from ._validation import (
++    _iter_array_chunks,
++    validate_audio,
++    validate_finite,
++    validate_integer,
++    validate_positive,
++)
+ from .exceptions import InvalidParameterError
+
+ _LOCAL_RMS_WEIGHT = 0.50
+@@ -34,6 +40,22 @@ class TerminalSilenceAnalysis:
+     separation_db: float = 0.0
+
+
++
++@dataclass(frozen=True, slots=True)
++class TerminalPaddingAnalysis:
++    """Exact-zero suffix diagnostics across all lanes of an audio array.
++
++    ``suffix_start_sample`` is the first sample in the maximal suffix whose
++    values are exactly zero in every lane. ``all_zero`` is false for empty
++    inputs, which are separately reported by ``is_empty``.
++    """
++
++    sample_count: int
++    suffix_start_sample: int
++    suffix_samples: int
++    all_zero: bool
++    is_empty: bool
++
+ def _normalize_cost(values: np.ndarray) -> np.ndarray:
+     """Normalize candidate costs to ``[0, 1]`` without dividing by zero."""
+     minimum = float(np.min(values))
+@@ -608,6 +630,45 @@ def _terminal_frame_features(
+     return rms, peaks, starts, ends
+
+
++def analyze_terminal_padding(
++    audio: np.ndarray,
++    *,
++    axis: int = -1,
++) -> TerminalPaddingAnalysis:
++    """Analyze the maximal suffix that is exactly zero across every lane.
++
++    Unlike acoustic silence analysis, this function treats every nonzero value,
++    including subnormals, as signal. It makes no claim that an exact-zero suffix
++    is unintended padding. Empty inputs have no suffix and are not all-zero.
++    """
++    source, normalized_axis = validate_audio(audio, axis=axis, allow_empty=True)
++    sample_count = int(source.shape[normalized_axis])
++    if source.size == 0:
++        return TerminalPaddingAnalysis(sample_count, sample_count, 0, False, True)
++
++    moved = np.moveaxis(source, normalized_axis, -1)
++    last_nonzero_sample = -1
++    offset = 0
++    for chunk in _iter_array_chunks(moved):
++        nonzero_indices = np.flatnonzero(chunk)
++        if nonzero_indices.size:
++            sample_indices = (offset + nonzero_indices) % sample_count
++            last_nonzero_sample = max(
++                last_nonzero_sample, int(np.max(sample_indices))
++            )
++        offset += chunk.size
++
++    all_zero = last_nonzero_sample < 0
++    suffix_start = 0 if all_zero else last_nonzero_sample + 1
++    return TerminalPaddingAnalysis(
++        sample_count,
++        suffix_start,
++        sample_count - suffix_start,
++        all_zero,
++        False,
++    )
++
++
+ def analyze_terminal_silence(
+     audio: np.ndarray,
+     *,
+diff --git a/docs/api-reference.md b/docs/api-reference.md
+index 58b0553..5a7badc 100644
+--- a/docs/api-reference.md
++++ b/docs/api-reference.md
+@@ -338,6 +338,26 @@ Find an initial speech/activity seed using `required_frames` above the enter thr
+
+ Use `speech_end()` to locate the final qualifying activity boundary, then retain `trail_seconds` of audio after it. `min_activity_seconds` rejects transient activity islands; `min_silence_seconds` is the minimum terminal gap required to confirm an endpoint; `trail_seconds` controls the output material retained after that endpoint. A long internal pause is ignored when qualifying activity resumes. If no initial speech is confirmed, the full input is returned. Outputs preserve dtype and sample-axis placement and are independent, C-contiguous prefixes of the source.
+
++#### `TerminalPaddingAnalysis`
++
++Frozen, slotted diagnostics for exact-zero terminal analysis. `sample_count` is the
++length of the sample axis; `suffix_start_sample` and `suffix_samples` identify the
++maximal common suffix that is zero across every lane. `all_zero` is true only for
++a non-empty array whose values are all zero. `is_empty` distinguishes arrays with
++no elements, including arrays with an empty lane dimension.
++
++#### `analyze_terminal_padding(audio, *, axis=-1)`
++
++Return a `TerminalPaddingAnalysis` for the maximal suffix whose samples compare
++equal to zero in every lane. Negative zero counts as zero. Every nonzero value,
++including subnormals and quiet nonzero tails, ends the suffix. The function accepts
++finite float32/float64 arrays, supports arbitrary sample axes and noncontiguous
++inputs, and does not modify the source. It is an exact-value analysis, not a
++silence or speech detector, and does not establish that zeros are unintended
++padding. For destructive trimming decisions that need acoustic evidence, use the
++separate conservative `analyze_terminal_silence()` policy rather than treating
++this result as confirmation.
++
+ #### `TerminalSilenceAnalysis`
+
+ Frozen, slotted diagnostics returned by the conservative terminal-padding APIs. `sample_count` is the source length; `confirmed` states whether a safe terminal floor was identified; `silence_start_sample` is that candidate boundary or `None`; `trim_end_sample` and `removable_samples` describe the recommended output boundary and removed count. The result also reports the activity-reference RMS, terminal-floor RMS, quiet RMS threshold, corresponding peak statistics, and `separation_db`. Analysis returns the boundary before a retained hangover; the result returned by `trim_terminal_silence()` reflects the actual output boundary after its hangover is applied.
+diff --git a/tests/test_boundaries.py b/tests/test_boundaries.py
+index ffc7f39..f5fd603 100644
+--- a/tests/test_boundaries.py
++++ b/tests/test_boundaries.py
+@@ -3,7 +3,14 @@ from __future__ import annotations
+ import numpy as np
+ import pytest
+
+-from audiosig import AudioShapeError, AudioSignalError, InvalidParameterError, find_smooth_cut_point
++from audiosig import (
++    AudioShapeError,
++    AudioSignalError,
++    InvalidParameterError,
++    analyze_terminal_padding,
++    find_smooth_cut_point,
++)
++from audiosig._validation import _ARRAY_CHUNK_SIZE, _iter_array_chunks
+
+
+ @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@@ -173,3 +180,135 @@ def test_invalid_inputs_raise_typed_exceptions(
+ def test_empty_audio_rejects_non_empty_range() -> None:
+     with pytest.raises(InvalidParameterError):
+         find_smooth_cut_point(np.empty(0, dtype=np.float32), start=0, end=1)
++
++
++@pytest.mark.parametrize("dtype", [np.float32, np.float64])
++def test_terminal_padding_finds_maximal_exact_zero_suffix(dtype: type[np.floating]) -> None:
++    audio = np.array([0.5, -0.0, 0.0, 0.0], dtype=dtype)
++
++    analysis = analyze_terminal_padding(audio)
++
++    assert analysis.sample_count == 4
++    assert analysis.suffix_start_sample == 1
++    assert analysis.suffix_samples == 3
++    assert not analysis.all_zero
++    assert not analysis.is_empty
++
++
++@pytest.mark.parametrize("dtype", [np.float32, np.float64])
++def test_terminal_padding_keeps_subnormal_values_as_signal(dtype: type[np.floating]) -> None:
++    zero = np.array(0.0, dtype=dtype)
++    one = np.array(1.0, dtype=dtype)
++    subnormal = np.nextafter(zero, one)
++    audio = np.array([0.5, subnormal, 0.0, -0.0], dtype=dtype)
++
++    analysis = analyze_terminal_padding(audio)
++
++    assert analysis.suffix_start_sample == 2
++    assert analysis.suffix_samples == 2
++
++
++def test_terminal_padding_distinguishes_all_zero_and_empty_inputs() -> None:
++    all_zero = analyze_terminal_padding(np.zeros(5, dtype=np.float64))
++    empty = analyze_terminal_padding(np.empty(0, dtype=np.float64))
++    empty_lanes = analyze_terminal_padding(np.empty((0, 5), dtype=np.float64))
++
++    assert all_zero.all_zero and not all_zero.is_empty
++    assert all_zero.suffix_start_sample == 0
++    assert all_zero.suffix_samples == 5
++    assert not empty.all_zero and empty.is_empty
++    assert empty.suffix_start_sample == 0 and empty.suffix_samples == 0
++    assert not empty_lanes.all_zero and empty_lanes.is_empty
++    assert empty_lanes.suffix_start_sample == 5 and empty_lanes.suffix_samples == 0
++
++
++def test_terminal_padding_requires_zero_samples_in_every_lane() -> None:
++    audio = np.array([[1.0, 0.0, 0.0, 0.0], [0.0, 2.0, 0.0, 0.0]])
++
++    analysis = analyze_terminal_padding(audio)
++
++    assert analysis.suffix_start_sample == 2
++    assert analysis.suffix_samples == 2
++
++
++def test_terminal_padding_supports_nonfinal_sample_axes() -> None:
++    samples_first = np.array([[1.0, 0.0], [2.0, 0.0], [0.0, 0.0], [0.0, 0.0]])
++
++    analysis = analyze_terminal_padding(samples_first, axis=0)
++
++    assert analysis.sample_count == 4
++    assert analysis.suffix_start_sample == 2
++    assert analysis.suffix_samples == 2
++
++
++@pytest.mark.parametrize("axis", [-4, 3])
++def test_terminal_padding_rejects_invalid_axes(axis: int) -> None:
++    with pytest.raises(AudioShapeError):
++        analyze_terminal_padding(np.zeros((2, 3, 4), dtype=np.float32), axis=axis)
++
++
++@pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])
++def test_terminal_padding_rejects_nonfinite_values(value: float) -> None:
++    audio = np.array([0.0, value], dtype=np.float64)
++
++    with pytest.raises(AudioShapeError, match="finite"):
++        analyze_terminal_padding(audio)
++
++
++@pytest.mark.parametrize("dtype", [np.float32, np.float64])
++@pytest.mark.parametrize("axis", [0, 1, 2])
++def test_terminal_padding_randomized_noncontiguous_arrays(
++    dtype: type[np.floating], axis: int
++) -> None:
++    rng = np.random.default_rng(20261219)
++    choices = np.array([0.0, 0.0, -1.0, 1.0, 1.0e-20], dtype=dtype)
++    audio = rng.choice(choices, size=(8, 7, 9))[::2, ::2, ::2].transpose(2, 0, 1)
++    moved = np.moveaxis(audio, axis, -1)
++    active_samples = np.any(moved != 0, axis=tuple(range(moved.ndim - 1)))
++    nonzero_samples = np.flatnonzero(active_samples)
++    expected_start = int(nonzero_samples[-1] + 1) if nonzero_samples.size else 0
++
++    analysis = analyze_terminal_padding(audio, axis=axis)
++
++    assert analysis.suffix_start_sample == expected_start
++    assert analysis.suffix_samples == audio.shape[axis] - expected_start
++    assert analysis.all_zero is (nonzero_samples.size == 0)
++    assert not analysis.is_empty
++
++
++def test_terminal_padding_does_not_classify_quiet_nonzero_tail_as_padding() -> None:
++    audio = np.array([1.0, 1.0e-30, 1.0e-30, 0.0], dtype=np.float64)
++
++    analysis = analyze_terminal_padding(audio)
++
++    assert analysis.suffix_start_sample == 3
++    assert analysis.suffix_samples == 1
++
++
++def test_audio_chunks_are_bounded_for_noncontiguous_arrays() -> None:
++    source = np.arange(_ARRAY_CHUNK_SIZE * 3, dtype=np.float64).reshape(3, -1)[:, ::2]
++
++    largest_chunk = max(chunk.size for chunk in _iter_array_chunks(source))
++
++    assert largest_chunk <= _ARRAY_CHUNK_SIZE
++
++
++
++def test_terminal_padding_result_is_immutable() -> None:
++    analysis = analyze_terminal_padding(np.zeros(3, dtype=np.float64))
++
++    attribute = "suffix_start_sample"
++    with pytest.raises(AttributeError):
++        setattr(analysis, attribute, 1)
++
++
++def test_terminal_padding_preserves_input_validation_contract() -> None:
++    invalid_inputs = [
++        [0.0, 1.0],
++        np.ones(2, dtype=np.int16),
++        np.array(1.0, dtype=np.float64),
++    ]
++
++    for audio in invalid_inputs:
++        with pytest.raises(AudioShapeError):
++            analyze_terminal_padding(audio)  # type: ignore[arg-type]

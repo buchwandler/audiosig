@@ -1,6 +1,7 @@
 [![PyPI - Version](https://img.shields.io/pypi/v/audiosig)](https://pypi.org/project/audiosig/)
 ![PyPI - Python Version](https://img.shields.io/pypi/pyversions/audiosig)
 ![PyPI - Downloads](https://img.shields.io/pypi/dm/audiosig)
+[![codecov](https://codecov.io/gh/buchwandler/audiosig/graph/badge.svg?token=eCEjrSQMeN)](https://codecov.io/gh/buchwandler/audiosig)
 
 # AudioSig
 
